@@ -1,0 +1,260 @@
+
+<style>
+h2.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+.blk{border-radius:8px;padding:8px 10px;font-size:12px;font-weight:500;border:0.5px solid var(--color-border-tertiary);background:var(--color-background-secondary);color:var(--color-text-secondary);transition:background .1s,color .1s,border-color .1s;text-align:center;line-height:1.4}
+.blk.on{background:var(--color-background-success);color:var(--color-text-success);border-color:var(--color-border-success)}
+.blk.tx{background:var(--color-background-info);color:var(--color-text-info);border-color:var(--color-border-info)}
+.blk.warn{background:var(--color-background-warning);color:var(--color-text-warning);border-color:var(--color-border-warning)}
+.blk.off{opacity:.45}
+.mcard{background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:10px 12px}
+.mval{font-size:20px;font-weight:500;color:var(--color-text-primary)}
+.mlbl{font-size:11px;color:var(--color-text-secondary);margin-bottom:2px}
+.logline{font-size:11px;font-family:var(--font-mono);padding:2px 0;border-bottom:0.5px solid var(--color-border-tertiary);color:var(--color-text-secondary)}
+.logline.hi{color:var(--color-text-primary)}
+.logline.ev{color:var(--color-text-info)}
+</style>
+<h2 class="sr-only">Interactive always-on tracking chip simulator showing power consumption, beacon transmissions, and battery life</h2>
+
+<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--color-background-secondary);border-radius:var(--border-radius-md);margin-bottom:12px">
+  <span style="font-size:13px;color:var(--color-text-secondary)">Phone power</span>
+  <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+    <input type="checkbox" id="cb-phone" checked onchange="setPhone(this.checked)">
+    <span id="lbl-phone" style="font-size:13px;font-weight:500;color:var(--color-text-success)">ON</span>
+  </label>
+  <div style="width:1px;height:16px;background:var(--color-border-tertiary)"></div>
+  <span style="font-size:12px;color:var(--color-text-tertiary)">Chip stays alive regardless — independent power domain</span>
+  <div id="sim-time" style="margin-left:auto;font-size:12px;font-family:var(--font-mono);color:var(--color-text-tertiary)">t=0.0s</div>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:12px">
+  <div class="blk on" id="b-pmu">PMU<br><span style="font-size:10px">4µA · always on</span></div>
+  <div class="blk on" id="b-rtc">RTC<br><span style="font-size:10px">1µA · always on</span></div>
+  <div class="blk on" id="b-sram">SRAM<br><span style="font-size:10px">3µA · retaining</span></div>
+  <div class="blk" id="b-mcu">MCU<br><span style="font-size:10px" id="s-mcu">deep sleep</span></div>
+  <div class="blk" id="b-se">Secure elem.<br><span style="font-size:10px" id="s-se">idle</span></div>
+  <div class="blk" id="b-ble">BLE radio<br><span style="font-size:10px" id="s-ble">idle</span></div>
+  <div class="blk off" id="b-gnss">GNSS<br><span style="font-size:10px" id="s-gnss">disabled</span></div>
+  <div class="blk tx" id="b-main">Main SoC<br><span style="font-size:10px" id="s-main">running</span></div>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:12px">
+  <div class="mcard"><div class="mlbl">Instantaneous</div><div class="mval" id="m-inst">9.5µA</div></div>
+  <div class="mcard"><div class="mlbl">Beacons sent</div><div class="mval" id="m-beacons">0</div></div>
+  <div class="mcard"><div class="mlbl">Reserve used</div><div class="mval" id="m-bat">0.00µAh</div></div>
+  <div class="mcard"><div class="mlbl">Est. battery life</div><div class="mval" id="m-life">—</div></div>
+</div>
+
+<div style="position:relative;height:110px;margin-bottom:12px;background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:8px">
+  <div style="font-size:11px;color:var(--color-text-tertiary);margin-bottom:4px">Current draw (µA) — averaged over beacon cycle</div>
+  <canvas id="chart" style="width:100%;height:80px"></canvas>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px">
+  <div>
+    <label style="font-size:12px;color:var(--color-text-secondary)">Beacon interval: <strong id="lbl-int">10s</strong></label>
+    <input type="range" id="sl-int" min="2" max="60" value="10" step="1" style="width:100%;margin-top:4px">
+  </div>
+  <div>
+    <label style="font-size:12px;color:var(--color-text-secondary)">Sim speed: <strong id="lbl-spd">10×</strong></label>
+    <input type="range" id="sl-spd" min="0" max="3" value="1" step="1" style="width:100%;margin-top:4px">
+  </div>
+</div>
+
+<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+  <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--color-text-secondary);cursor:pointer">
+    <input type="checkbox" id="cb-gnss" onchange="setGNSS(this.checked)"> GNSS (every 60s, 25mA burst)
+  </label>
+  <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--color-text-secondary);cursor:pointer">
+    <input type="checkbox" id="cb-relay" checked> Simulate nearby phones relaying
+  </label>
+  <button onclick="resetSim()" style="margin-left:auto;font-size:12px;padding:5px 12px">Reset</button>
+  <button onclick="sendPrompt('What components do I need to physically prototype this chip?')" style="font-size:12px;padding:5px 12px">Prototype parts ↗</button>
+</div>
+
+<div style="background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:10px 12px;height:130px;overflow-y:auto" id="logbox">
+  <div class="logline hi">[boot] Chip simulator started</div>
+  <div class="logline">[boot] PMU · RTC · SRAM — powered</div>
+  <div class="logline">[boot] MCU entering deep sleep...</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script>
+const SPEEDS = [1,10,50,200];
+let simT=0, beacons=0, battUsed=0;
+let state='SLEEP', stateSimT=0;
+let realHoldT=0;
+let gnssOn=false, phoneOn=true, relayOn=true;
+let interval=10, speed=10;
+let lastGnssT=0, gnssFlash=0;
+let instCurrent=9.5;
+let chartData=[], chartLabels=[];
+const MAXPTS=80;
+const BATTERY_MAH=200;
+const RELAY_NAMES=['Priya\'s iPhone','Ravi\'s Samsung','Meena\'s Pixel','Deepak\'s OnePlus','Bus passenger'];
+
+let chart;
+function initChart(){
+  const ctx=document.getElementById('chart').getContext('2d');
+  chart=new Chart(ctx,{
+    type:'line',
+    data:{labels:[],datasets:[{data:[],borderColor:'#378ADD',backgroundColor:'rgba(55,138,221,0.08)',borderWidth:1.5,pointRadius:0,tension:0.3,fill:true}]},
+    options:{responsive:true,animation:false,plugins:{legend:{display:false},tooltip:{enabled:false}},
+      scales:{x:{display:false},y:{min:0,ticks:{font:{size:10},callback:v=>v+'µA',maxTicksLimit:4},grid:{color:'rgba(128,128,128,0.08)'}}}}
+  });
+}
+
+function log(msg,cls=''){
+  const box=document.getElementById('logbox');
+  const d=document.createElement('div');
+  d.className='logline'+(cls?' '+cls:'');
+  d.textContent=`[${simT.toFixed(1)}s] ${msg}`;
+  box.insertBefore(d,box.firstChild);
+  while(box.children.length>40)box.removeChild(box.lastChild);
+}
+
+function setBlk(id,cls,sub){
+  const el=document.getElementById('b-'+id);
+  if(!el)return;
+  const keep=id==='pmu'||id==='rtc'||id==='sram';
+  el.className='blk'+(cls?' '+cls:'')+(keep?' on':'');
+  const s=document.getElementById('s-'+id);
+  if(s&&sub)s.textContent=sub;
+}
+
+function avgCurrent(){
+  const base=9.5;
+  const wakeE=5e-3*300+1e-3*10000;
+  const bleAvg=wakeE/interval;
+  const gnssAvg=gnssOn?(0.5*25000)/60:0;
+  return base+bleAvg+gnssAvg;
+}
+
+function fmtLife(avgUa){
+  const h=(BATTERY_MAH*1000)/avgUa;
+  const y=h/8760;
+  if(y>=1)return y.toFixed(1)+'yr';
+  if(h>=24*30)return Math.round(h/24/30)+'mo';
+  return Math.round(h/24)+'d';
+}
+
+let realState='SLEEP', realHold=0;
+const HOLD_MS={WAKE:180,TX:220,WRAP:160};
+
+function tick(dtReal){
+  const dtSim=dtReal*speed;
+  simT+=dtSim;
+  stateSimT+=dtSim;
+
+  document.getElementById('sim-time').textContent='t='+simT.toFixed(1)+'s';
+
+  if(gnssOn&&(simT-lastGnssT)>=60){
+    lastGnssT=simT;
+    log('GNSS fix acquired — lat/lng updated','ev');
+    setBlk('gnss','warn','acquiring');
+    gnssFlash=500;
+  }
+  if(gnssFlash>0){
+    gnssFlash-=dtReal*1000;
+    if(gnssFlash<=0)setBlk('gnss','on','standby OK');
+  }
+
+  if(state==='SLEEP'){
+    instCurrent=9.5;
+    setBlk('mcu','','deep sleep');
+    setBlk('se','','idle');
+    setBlk('ble','','idle');
+    if(stateSimT>=interval){state='WAKE';stateSimT=0;realHold=0;log('RTC interrupt → MCU wake');}
+  } else if(state==='WAKE'){
+    instCurrent=300;
+    realHold+=dtReal*1000;
+    setBlk('mcu','on','active 200µA');
+    setBlk('se','on','rolling key gen');
+    if(realHold>=HOLD_MS.WAKE&&stateSimT>=0.005){state='TX';stateSimT=0;realHold=0;beacons++;
+      log(`Beacon #${beacons} — encrypted payload ready`,'hi');}
+  } else if(state==='TX'){
+    instCurrent=10200;
+    realHold+=dtReal*1000;
+    setBlk('ble','tx','TX 10.2mA!');
+    setBlk('se','','idle');
+    setBlk('mcu','on','active');
+    if(realHold>=HOLD_MS.TX&&stateSimT>=0.001){
+      state='WRAP';stateSimT=0;realHold=0;
+      if(relayOn&&Math.random()<0.7){
+        const name=RELAY_NAMES[Math.floor(Math.random()*RELAY_NAMES.length)];
+        log(`${name} relayed beacon → cloud server`,'ev');
+      }
+    }
+  } else if(state==='WRAP'){
+    instCurrent=200;
+    realHold+=dtReal*1000;
+    setBlk('ble','','idle');
+    setBlk('mcu','on','wrapping up');
+    if(realHold>=HOLD_MS.WRAP&&stateSimT>=0.003){state='SLEEP';stateSimT=0;realHold=0;
+      log('MCU → deep sleep');setBlk('mcu','','deep sleep');}
+  }
+
+  const avg=avgCurrent();
+  battUsed+=avg*dtSim/3600;
+
+  document.getElementById('m-inst').textContent=
+    state==='TX'?'10.2mA':state==='WAKE'||state==='WRAP'?'~300µA':avg.toFixed(1)+'µA';
+  document.getElementById('m-beacons').textContent=beacons;
+  document.getElementById('m-bat').textContent=battUsed<1000?battUsed.toFixed(2)+'µAh':(battUsed/1000).toFixed(3)+'mAh';
+  document.getElementById('m-life').textContent=fmtLife(avg);
+
+  const prevSample=Math.floor((simT-dtSim)*2);
+  if(Math.floor(simT*2)!==prevSample){
+    chartData.push(parseFloat(avg.toFixed(2)));
+    chartLabels.push(simT.toFixed(0)+'s');
+    if(chartData.length>MAXPTS){chartData.shift();chartLabels.shift();}
+    chart.data.labels=chartLabels;
+    chart.data.datasets[0].data=chartData;
+    chart.update('none');
+  }
+}
+
+document.getElementById('sl-int').oninput=function(){
+  interval=parseInt(this.value);
+  document.getElementById('lbl-int').textContent=interval+'s';
+};
+document.getElementById('sl-spd').oninput=function(){
+  speed=SPEEDS[parseInt(this.value)];
+  document.getElementById('lbl-spd').textContent=speed+'×';
+};
+function setGNSS(v){
+  gnssOn=v;
+  if(v){setBlk('gnss','on','standby');document.getElementById('b-gnss').classList.remove('off');}
+  else{setBlk('gnss','off','disabled');document.getElementById('b-gnss').className='blk off';}
+  log('GNSS '+(v?'enabled':'disabled'));
+}
+function setPhone(v){
+  phoneOn=v;
+  document.getElementById('lbl-phone').textContent=v?'ON':'OFF';
+  document.getElementById('lbl-phone').style.color=v?'var(--color-text-success)':'var(--color-text-danger)';
+  if(v){setBlk('main','tx','running');}
+  else{setBlk('main','off','powered off');document.getElementById('b-main').className='blk off';}
+  log('Phone '+(v?'powered ON':'powered OFF — chip unaffected!'),v?'':'hi');
+}
+function setRelay(v){relayOn=v;}
+document.getElementById('cb-relay').onchange=function(){relayOn=this.checked;};
+function resetSim(){
+  simT=0;beacons=0;battUsed=0;state='SLEEP';stateSimT=0;realHold=0;
+  lastGnssT=0;gnssFlash=0;chartData=[];chartLabels=[];
+  chart.data.labels=[];chart.data.datasets[0].data=[];chart.update('none');
+  setBlk('mcu','','deep sleep');setBlk('se','','idle');setBlk('ble','','idle');
+  document.getElementById('logbox').innerHTML='<div class="logline hi">[reset] Simulation reset</div>';
+}
+
+let lastTS=null;
+function loop(ts){
+  if(lastTS!==null){
+    const dtReal=Math.min((ts-lastTS)/1000,0.05);
+    tick(dtReal);
+  }
+  lastTS=ts;
+  requestAnimationFrame(loop);
+}
+
+initChart();
+requestAnimationFrame(loop);
+</script>
